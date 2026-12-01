@@ -635,7 +635,8 @@ __thr_sigaction(int sig, const struct sigaction *act, struct sigaction *oact)
 		err = errno;
 	}
 
-	if (oldact.sa_handler != SIG_DFL && oldact.sa_handler != SIG_IGN) {
+	if ((oldact.sa_flags & SA_SIGINFO) != 0 &&
+	    oldact.sa_sigaction == thr_sighandler) {
 		if (act != NULL)
 			oldact = oldact2;
 		else if (oact != NULL)
