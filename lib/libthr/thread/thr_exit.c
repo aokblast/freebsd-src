@@ -230,7 +230,7 @@ _pthread_exit_mask(void *status, sigset_t *mask)
 		curthread->unblock_sigcancel = 0;
 		SIGEMPTYSET(set);
 		SIGADDSET(set, SIGCANCEL);
-		__sys_sigprocmask(SIG_UNBLOCK, mask, NULL);
+		__sys_sigprocmask(SIG_UNBLOCK, &set, NULL);
 	}
 	
 	/* Save the return value: */
