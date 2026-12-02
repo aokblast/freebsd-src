@@ -39,6 +39,8 @@
 _Static_assert(sizeof(struct pthread_rwlock) <= THR_PAGE_SIZE_MIN,
     "pthread_rwlock is too large for off-page");
 
+#define	RWLOCK_SPINS	200
+
 int _pthread_rwlock_clockrdlock(pthread_rwlock_t * __restrict rwlock,
     clockid_t clockid, const struct timespec * __restrict abstime);
 int _pthread_rwlock_clockwrlock(pthread_rwlock_t * __restrict rwlock,
@@ -206,7 +208,7 @@ rwlock_rdlock_common(pthread_rwlock_t *rwlock, const struct timespec *abstime,
 {
 	struct pthread *curthread = _get_curthread();
 	pthread_rwlock_t prwlock;
-	int flags;
+	int count, flags;
 	int ret;
 
 	ret = check_and_init_rwlock(rwlock, &prwlock);
@@ -230,6 +232,23 @@ rwlock_rdlock_common(pthread_rwlock_t *rwlock, const struct timespec *abstime,
 
 	if (__predict_false(abstime_invalid(abstime)))
 		return (EINVAL);
+
+	if (_thr_is_smp) {
+		for (count = RWLOCK_SPINS; count > 0; count--) {
+			if ((flags & URWLOCK_PREFER_READER) == 0 &&
+			    (prwlock->lock.rw_state & URWLOCK_WRITE_WAITERS) !=
+				0)
+				break;
+			CPU_SPINWAIT;
+			ret = _thr_rwlock_tryrdlock(&prwlock->lock, flags);
+			if (ret == 0) {
+				curthread->rdlock_count++;
+				return (0);
+			}
+			if (ret == EAGAIN)
+				break;
+		}
+	}
 
 	for (;;) {
 		/* goto kernel and lock it */
@@ -316,7 +335,7 @@ rwlock_wrlock_common(pthread_rwlock_t *rwlock, const struct timespec *abstime,
 {
 	struct pthread *curthread = _get_curthread();
 	pthread_rwlock_t prwlock;
-	int ret;
+	int count, ret;
 
 	ret = check_and_init_rwlock(rwlock, &prwlock);
 	if (ret != 0)
@@ -337,6 +356,16 @@ rwlock_wrlock_common(pthread_rwlock_t *rwlock, const struct timespec *abstime,
 
 	if (__predict_false(abstime_invalid(abstime)))
 		return (EINVAL);
+
+	if (_thr_is_smp) {
+		for (count = RWLOCK_SPINS; count > 0; count--) {
+			CPU_SPINWAIT;
+			if (_thr_rwlock_trywrlock(&prwlock->lock) == 0) {
+				prwlock->owner = TID(curthread);
+				return (0);
+			}
+		}
+	}
 
 	for (;;) {
 		/* goto kernel and lock it */
