@@ -47,6 +47,8 @@
 #include <sys/uio.h>
 #include <sys/utsname.h>
 
+#include <machine/atomic.h>
+
 #include <dlfcn.h>
 #include <err.h>
 #include <errno.h>
@@ -109,6 +111,8 @@ static bool donelist_check(DoneList *, const Obj_Entry *);
 static void dump_auxv(Elf_Auxinfo **aux_info);
 static void errmsg_restore(struct dlerror_save *);
 static struct dlerror_save *errmsg_save(void);
+static void dlfo_init(void);
+static void dlfo_update(Obj_Entry *, bool);
 static void *fill_search_info(const char *, size_t, void *);
 static char *find_library(const char *, const Obj_Entry *, int *);
 static const char *gethints(bool);
@@ -282,6 +286,7 @@ int dlinfo(void *, int, void *) __exported;
 int _dl_iterate_phdr_locked(__dl_iterate_hdr_callback, void *) __exported;
 int dl_iterate_phdr(__dl_iterate_hdr_callback, void *) __exported;
 int _rtld_addr_phdr(const void *, struct dl_phdr_info *) __exported;
+int _dl_find_object(void *, struct dl_find_object *) __exported;
 int _rtld_get_stack_prot(void) __exported;
 int _rtld_is_dlopened(void *) __exported;
 void _rtld_error(const char *, ...) __exported;
@@ -933,6 +938,9 @@ _rtld(Elf_Addr *sp, func_ptr_type *exit_proc, Obj_Entry **objp)
 		rtld_die();
 	}
 	dbg("tcb_list_entry_offset %zu", tcb_list_entry_offset);
+
+	/* Before any code in the loaded objects runs. */
+	dlfo_init();
 
 	if (relocate_objects(obj_main,
 	    ld_bind_now != NULL && *ld_bind_now != '\0', &obj_rtld,
@@ -3051,6 +3059,7 @@ do_load_object(int fd, const char *name, char *path, struct stat *sbp,
 	TAILQ_INSERT_TAIL(&obj_list, obj, next);
 	obj_count++;
 	obj_loads++;
+	dlfo_update(obj, true);
 	linkmap_add(obj); /* for GDB & dlinfo() */
 	max_stack_flags |= obj->stack_flags;
 
@@ -3135,6 +3144,7 @@ load_kpreload(const void *addr)
 	TAILQ_INSERT_TAIL(&obj_list, obj, next);
 	obj_count++;
 	obj_loads++;
+	dlfo_update(obj, true);
 	linkmap_add(obj); /* for GDB & dlinfo() */
 	max_stack_flags |= obj->stack_flags;
 
@@ -4370,6 +4380,170 @@ _rtld_addr_phdr(const void *addr, struct dl_phdr_info *phdr_info)
 	return (1);
 }
 
+struct dlfo_entry {
+	uintptr_t	start;
+	uintptr_t	end;
+	Obj_Entry	*obj;
+	void		*eh_frame;
+#if DLFO_STRUCT_HAS_EH_DBASE
+	void		*eh_dbase;
+#endif
+#if DLFO_STRUCT_HAS_EH_COUNT
+	int		eh_count;
+#endif
+};
+
+struct dlfo_table {
+	u_int		size;
+	u_int		count;
+	struct dlfo_entry ent[];
+};
+
+static struct dlfo_table *dlfo_tables[2];
+static u_int dlfo_gen;
+static bool dlfo_ready;
+
+static void
+dlfo_fill(struct dlfo_entry *e, Obj_Entry *obj)
+{
+	const Elf_Phdr *ph;
+
+	e->start = (uintptr_t)obj->mapbase;
+	e->end = (uintptr_t)obj->mapbase + obj->mapsize;
+	e->obj = obj;
+	e->eh_frame = NULL;
+#if DLFO_STRUCT_HAS_EH_DBASE
+	e->eh_dbase = obj->pltgot;
+#endif
+#if DLFO_STRUCT_HAS_EH_COUNT
+	e->eh_count = 0;
+#endif
+	for (ph = obj->phdr; ph < obj->phdr + obj->phnum; ph++) {
+		if (ph->p_type == DLFO_EH_SEGMENT_TYPE) {
+			e->eh_frame = obj->relocbase + ph->p_vaddr;
+#if DLFO_STRUCT_HAS_EH_COUNT
+			e->eh_count = ph->p_memsz / 8;
+#endif
+			break;
+		}
+	}
+}
+
+/*
+ * Add obj to the table (sorted) or remove it.  Called with the bind lock held
+ * for writing.
+ */
+static void
+dlfo_update(Obj_Entry *obj, bool add)
+{
+	const struct dlfo_table *cur;
+	struct dlfo_table *t;
+	u_int gen, hi, i, lo, mid, n, size;
+
+	/* Objects loaded at startup are added by dlfo_init(). */
+	if (!dlfo_ready)
+		return;
+
+	cur = dlfo_tables[dlfo_gen & 1];
+	n = cur != NULL ? cur->count : 0;
+	gen = dlfo_gen + 1;
+	t = dlfo_tables[gen & 1];
+	if (t == NULL || t->size < n + 1) {
+		size = MAX(2 * (n + 1), 64);
+		t = xmalloc(sizeof(*t) + size * sizeof(t->ent[0]));
+		t->size = size;
+	}
+
+	// Two sequential write may inconsist if there is a reader looking at
+	// this.
+	atomic_thread_fence_rel();
+	if (add) {
+		lo = 0;
+		hi = n;
+		while (lo < hi) {
+			mid = lo + (hi - lo) / 2;
+			if (cur->ent[mid].start <= (uintptr_t)obj->mapbase)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		if (n > 0) {
+			memcpy(&t->ent[0], &cur->ent[0],
+			    lo * sizeof(t->ent[0]));
+			memcpy(&t->ent[lo + 1], &cur->ent[lo],
+			    (n - lo) * sizeof(t->ent[0]));
+		}
+		dlfo_fill(&t->ent[lo], obj);
+		n++;
+	} else {
+		for (i = lo = 0; i < n; i++) {
+			if (cur->ent[i].obj != obj)
+				t->ent[lo++] = cur->ent[i];
+		}
+		n = lo;
+	}
+	t->count = n;
+	dlfo_tables[gen & 1] = t;
+	atomic_store_rel_int(&dlfo_gen, gen);
+}
+
+static void
+dlfo_init(void)
+{
+	Obj_Entry *obj;
+
+	dlfo_ready = true;
+	TAILQ_FOREACH(obj, &obj_list, next) {
+		if (!obj->marker)
+			dlfo_update(obj, true);
+	}
+	dlfo_update(&obj_rtld, true); /* rtld is not on obj_list. */
+}
+
+int
+_dl_find_object(void *addr, struct dl_find_object *result)
+{
+	const struct dlfo_table *t;
+	struct dlfo_entry e;
+	uintptr_t a;
+	u_int gen, hi, lo, mid;
+
+	a = (uintptr_t)addr;
+	do {
+		gen = atomic_load_acq_int(&dlfo_gen);
+		t = dlfo_tables[gen & 1];
+		if (t == NULL)
+			return (-1);
+		lo = 0;
+		hi = MIN(t->count, t->size);
+		while (lo < hi) {
+			mid = lo + (hi - lo) / 2;
+			if (t->ent[mid].start <= a)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		if (lo > 0)
+			e = t->ent[lo - 1];
+		atomic_thread_fence_acq();
+	} while (atomic_load_int(&dlfo_gen) != gen);
+
+	if (lo == 0 || a >= e.end)
+		return (-1);
+	memset(result, 0, sizeof(*result));
+	result->dlfo_map_start = (void *)e.start;
+	result->dlfo_map_end = (void *)e.end;
+	result->dlfo_link_map = &e.obj->linkmap;
+	result->dlfo_eh_frame = e.eh_frame;
+#if DLFO_STRUCT_HAS_EH_DBASE
+	result->dlfo_eh_dbase = e.eh_dbase;
+#endif
+#if DLFO_STRUCT_HAS_EH_COUNT
+	result->dlfo_eh_count = e.eh_count;
+#endif
+	return (0);
+}
+
 int
 dladdr(const void *addr, Dl_info *info)
 {
@@ -5470,6 +5644,7 @@ unload_object(Obj_Entry *root, RtldLockState *lockstate)
 		 */
 		TAILQ_REMOVE(&obj_list, obj, next);
 		obj_count--;
+		dlfo_update(obj, false);
 
 		if (obj->filtees_loaded) {
 			if (next != NULL) {

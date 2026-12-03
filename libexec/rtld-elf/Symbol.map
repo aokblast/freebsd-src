@@ -26,6 +26,10 @@ FBSD_1.8 {
     rtld_set_var;
 };
 
+FBSD_1.9 {
+    _dl_find_object;
+};
+
 FBSDprivate_1.0 {
     _dl_iterate_phdr_locked;
     _rtld_thread_init;

@@ -253,6 +253,72 @@ dl_iterate_phdr(int (*callback)(struct dl_phdr_info *, size_t, void *) __unused,
 	return (error);
 }
 
+#pragma weak _dl_find_object
+int
+_dl_find_object(void *addr __unused, struct dl_find_object *result __unused)
+{
+#if defined(IN_LIBDL) || defined(PIC)
+	return (-1);
+#else
+	const Elf_Phdr *ph, *phlimit;
+	Elf_Addr a, lo, hi, start;
+	int found;
+
+	__init_elf_aux_vector();
+	if (__elf_aux_vector == NULL)
+		return (-1);
+	_once(&dl_phdr_info_once, dl_init_phdr_info);
+
+	a = (Elf_Addr)addr;
+	lo = ~(Elf_Addr)0;
+	hi = 0;
+	found = 0;
+	phlimit = phdr_info.dlpi_phdr + phdr_info.dlpi_phnum;
+	for (ph = phdr_info.dlpi_phdr; ph < phlimit; ph++) {
+		if (ph->p_type != PT_LOAD)
+			continue;
+		start = phdr_info.dlpi_addr + ph->p_vaddr;
+		if (start <= a && a < start + ph->p_memsz)
+			found = 1;
+		if (start < lo)
+			lo = start;
+		if (start + ph->p_memsz > hi)
+			hi = start + ph->p_memsz;
+	}
+	if (!found)
+		return (-1);
+
+	memset(result, 0, sizeof(*result));
+	result->dlfo_map_start = (void *)lo;
+	result->dlfo_map_end = (void *)hi;
+	for (ph = phdr_info.dlpi_phdr; ph < phlimit; ph++) {
+		start = phdr_info.dlpi_addr + ph->p_vaddr;
+		if (ph->p_type == DLFO_EH_SEGMENT_TYPE) {
+			result->dlfo_eh_frame = (void *)start;
+#if DLFO_STRUCT_HAS_EH_COUNT
+			result->dlfo_eh_count = ph->p_memsz / 8;
+#endif
+		}
+#if DLFO_STRUCT_HAS_EH_DBASE
+		if (ph->p_type == PT_DYNAMIC) {
+			const Elf_Dyn *dyn;
+
+			for (dyn = (const Elf_Dyn *)start; dyn->d_tag != DT_NULL;
+			    dyn++) {
+				if (dyn->d_tag == DT_PLTGOT) {
+					result->dlfo_eh_dbase = (void *)
+					    (phdr_info.dlpi_addr +
+					    dyn->d_un.d_ptr);
+					break;
+				}
+			}
+		}
+#endif
+	}
+	return (0);
+#endif
+}
+
 #pragma weak fdlopen
 void *
 fdlopen(int fd __unused, int mode __unused)

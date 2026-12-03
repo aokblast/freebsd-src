@@ -1,0 +1,124 @@
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 ShengYi Hung
+.\"
+.Dd December 2, 2026
+.Dt _DL_FIND_OBJECT 3
+.Os
+.Sh NAME
+.Nm _dl_find_object
+.Nd find the loaded object and unwind data for an address
+.Sh LIBRARY
+For dynamically linked programs, the service is provided by the
+.Xr ld-elf.so.1 1
+dynamic linker.
+Statically linked programs use an implementation of
+.Fn _dl_find_object
+from libc.
+.Sh SYNOPSIS
+.In dlfcn.h
+.Ft int
+.Fn _dl_find_object "void *addr" "struct dl_find_object *result"
+.Sh DESCRIPTION
+The
+.Fn _dl_find_object
+function finds the loaded ELF object whose mapping contains
+.Fa addr ,
+and fills
+.Fa result
+with information about it.
+It is intended for in-process stack unwinders, which look up the unwind
+data for every stack frame.
+Unlike
+.Xr dl_iterate_phdr 3 ,
+it does not serialize callers, so threads that unwind at the same time
+do not wait for each other.
+.Pp
+The structure is defined as:
+.Bd -literal
+struct dl_find_object {
+	uint64_t	dlfo_flags;
+	void		*dlfo_map_start;
+	void		*dlfo_map_end;
+	struct link_map	*dlfo_link_map;
+	void		*dlfo_eh_frame;
+#if DLFO_STRUCT_HAS_EH_DBASE
+	void		*dlfo_eh_dbase;
+#endif
+#if DLFO_STRUCT_HAS_EH_COUNT
+	int		dlfo_eh_count;
+#endif
+};
+.Ed
+.Pp
+The members are:
+.Bl -tag -width dlfo_map_start
+.It Va dlfo_flags
+Always zero.
+.It Va dlfo_map_start
+The start of the address range mapped for the object.
+.It Va dlfo_map_end
+The end of that range, exclusive.
+.It Va dlfo_link_map
+The object's link map, as returned by
+.Xr dlinfo 3
+with
+.Dv RTLD_DI_LINKMAP .
+.It Va dlfo_eh_frame
+The address of the object's unwind data segment, or
+.Dv NULL
+if the object has none.
+The segment type is given by the
+.Dv DLFO_EH_SEGMENT_TYPE
+macro, which is
+.Dv PT_ARM_EXIDX
+on arm and
+.Dv PT_GNU_EH_FRAME
+on all other architectures.
+.It Va dlfo_eh_dbase
+Only present if
+.Dv DLFO_STRUCT_HAS_EH_DBASE
+is non-zero, which is the case on i386.
+The base address for
+.Dv DW_EH_PE_datarel
+encoded pointers, which is the object's global offset table.
+.It Va dlfo_eh_count
+Only present if
+.Dv DLFO_STRUCT_HAS_EH_COUNT
+is non-zero, which is the case on arm.
+The number of entries in the
+.Dv PT_ARM_EXIDX
+segment.
+.El
+.Pp
+The pointers in
+.Fa result
+are only valid while the object stays loaded.
+.Pp
+In statically linked programs, only the program itself is known, and
+.Va dlfo_link_map
+is
+.Dv NULL .
+.Sh RETURN VALUES
+The
+.Fn _dl_find_object
+function returns 0 if
+.Fa addr
+belongs to a loaded object, and \-1 otherwise.
+.Sh SEE ALSO
+.Xr ld-elf.so.1 1 ,
+.Xr dl_iterate_phdr 3 ,
+.Xr dladdr 3 ,
+.Xr dlinfo 3
+.Sh STANDARDS
+The
+.Fn _dl_find_object
+function and
+.Vt struct dl_find_object
+are compatible with the GNU C Library.
+.Sh HISTORY
+The
+.Fn _dl_find_object
+function first appeared in
+.Fx 16.0 .

@@ -466,6 +466,7 @@ FBSD_1.8 {
 };
 
 FBSD_1.9 {
+	_dl_find_object;
 	freadlink;
 	fts_children;
 	fts_close;

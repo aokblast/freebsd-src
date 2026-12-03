@@ -224,6 +224,7 @@ MAN+=	alarm.3 \
 	devname.3 \
 	directory.3 \
 	dirname.3 \
+	_dl_find_object.3 \
 	dl_iterate_phdr.3 \
 	dladdr.3 \
 	dlinfo.3 \

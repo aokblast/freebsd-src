@@ -111,6 +111,43 @@ typedef struct  dl_serinfo {
         Dl_serpath	dls_serpath[1]; /* there may be more than one */
 } Dl_serinfo;
 
+/*
+ * Structure filled in by _dl_find_object(), compatible with glibc.
+ */
+#if defined(__i386__)
+#define	DLFO_STRUCT_HAS_EH_DBASE	1
+#else
+#define	DLFO_STRUCT_HAS_EH_DBASE	0
+#endif
+#if defined(__arm__)
+#define	DLFO_STRUCT_HAS_EH_COUNT	1
+#define	DLFO_EH_SEGMENT_TYPE		PT_ARM_EXIDX
+#else
+#define	DLFO_STRUCT_HAS_EH_COUNT	0
+#define	DLFO_EH_SEGMENT_TYPE		PT_GNU_EH_FRAME
+#endif
+
+struct link_map;
+
+struct dl_find_object {
+	__uint64_t	dlfo_flags;
+	void		*dlfo_map_start;
+	void		*dlfo_map_end;
+	struct link_map	*dlfo_link_map;
+	void		*dlfo_eh_frame;
+#if DLFO_STRUCT_HAS_EH_DBASE
+	void		*dlfo_eh_dbase;
+#ifndef __LP64__
+	unsigned int	__dlfo_eh_dbase_pad;
+#endif
+#endif
+#if DLFO_STRUCT_HAS_EH_COUNT
+	int		dlfo_eh_count;
+	unsigned int	__dlfo_eh_count_pad;
+#endif
+	__uint64_t	__dlfo_reserved[7];
+};
+
 #endif /* __BSD_VISIBLE */
 
 __BEGIN_DECLS
@@ -134,6 +171,7 @@ void	 dllockinit(void *_context,
 	    void (*_context_destroy)(void *_context));
 void	*dlvsym(void * __restrict, const char * __restrict,
 	    const char * __restrict);
+int	 _dl_find_object(void *, struct dl_find_object *);
 #endif /* __BSD_VISIBLE */
 __END_DECLS
 
