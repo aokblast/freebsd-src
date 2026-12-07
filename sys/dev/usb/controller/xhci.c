@@ -107,6 +107,11 @@ static int xhcidcepquirk;
 SYSCTL_INT(_hw_usb_xhci, OID_AUTO, dcepquirk, CTLFLAG_RWTUN,
     &xhcidcepquirk, 0, "Set to disable endpoint deconfigure command");
 
+static int xhciisocbei = 8;
+SYSCTL_INT(_hw_usb_xhci, OID_AUTO, isoc_bei_interval, CTLFLAG_RWTUN,
+    &xhciisocbei, 0, "Interrupt once every N isochronous frames "
+    "(0 or 1: every frame, max " __XSTRING(XHCI_ISOC_BEI_MAX) ")");
+
 #ifdef USB_DEBUG
 static int xhcidebug;
 static int xhciroute;
@@ -2231,6 +2236,11 @@ xhci_setup_bulk(struct usb_xfer *xfer, struct xhci_td *td)
  * maps to one xhci_td whose first TRB is of type ISOCH and whose remaining
  * TRBs (if data spans multiple pages) are of type NORMAL.
  *
+ * Every TD still gets a Transfer Event, but BEI blocks the interrupt for
+ * all except every hw.usb.xhci.isoc_bei_interval-th TD and the last TD of
+ * the transfer.  Blocked events are handled with the next interrupt, and
+ * only the last TD completes the transfer, so completion is not delayed.
+ *
  * Returns the last TD used.
  */
 static struct xhci_td *
@@ -2242,10 +2252,17 @@ xhci_setup_isoc(struct usb_xfer *xfer, struct xhci_td *td)
 	uint32_t dword, len, cur_len, buf_offset, seg_len, npkt;
 	uint32_t mfindex, isoc_frame, isoc_delta;
 	uint8_t burst, tdpc, tbc, tlbpc, shift, ist, y;
-	int x, i;
+	int x, i, bei;
 	bool is_in = !!(xfer->endpointno & UE_DIR_IN);
 	bool do_isoc_sync = false;
 	struct xhci_td *td_last;
+
+	/* BEI was added in xHCI 1.0 */
+	bei = xhciisocbei;
+	if (bei > XHCI_ISOC_BEI_MAX)
+		bei = XHCI_ISOC_BEI_MAX;
+	if (sc->sc_hcversion < XHCI_HCIVERSION_1_0)
+		bei = 0;
 
 	/* Compute packets per burst (SuperSpeed or USB 2.0 high-bandwidth) */
 	if (usbd_get_speed(xfer->xroot->udev) >= USB_SPEED_SUPER) {
@@ -2410,6 +2427,10 @@ xhci_setup_isoc(struct usb_xfer *xfer, struct xhci_td *td)
 			trb->dwTrb3 |= htole32(XHCI_TRB_3_IOC_BIT);
 			trb->dwTrb2 &= ~htole32(XHCI_TRB_2_TDSZ_SET(31));
 		}
+
+		/* "trb" is the TRB with IOC; let only some TDs interrupt */
+		if (bei > 1 && !is_last && (x + 1) % bei != 0)
+			trb->dwTrb3 |= htole32(XHCI_TRB_3_BEI_BIT);
 
 		td->ntrb = i;
 		td->len = len;

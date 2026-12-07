@@ -33,6 +33,12 @@
 #define	XHCI_MAX_ENDPOINTS	32	/* hardcoded - do not change */
 #define	XHCI_MAX_SCRATCHPADS	256	/* theoretical max is 1023 */
 #define	XHCI_MAX_EVENTS		232
+/*
+ * Upper bound for hw.usb.xhci.isoc_bei_interval.  Events of blocked
+ * isochronous TDs stay in the event ring until the next interrupt, so the
+ * interval must stay small next to XHCI_MAX_EVENTS.
+ */
+#define	XHCI_ISOC_BEI_MAX	32
 #define	XHCI_MAX_COMMANDS	(16 * 1)
 #define	XHCI_MAX_RSEG		1
 #define	XHCI_MAX_TRANSFERS	8
