@@ -4625,26 +4625,39 @@ static void
 xhci_device_resume(struct usb_device *udev)
 {
 	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	struct xhci_hw_dev *hdev;
 	uint8_t index;
 	uint8_t n;
 	uint8_t p;
+	uint8_t nstreams;
 
 	DPRINTF("\n");
 
 	/* check for root HUB */
 	if (udev->parent_hub == NULL)
 		return;
+	if (!xhci_has_slot(udev))
+		return;
 
 	index = udev->controller_slot_id;
+	hdev = sc->sc_hw.devs[index];
 
 	XHCI_CMD_LOCK(sc);
 
-	/* blindly resume all endpoints */
+	/*
+	 * Resume all enabled endpoints.  Only streams endpoints use
+	 * stream IDs other than 0, see usbd_transfer_setup().
+	 */
 
 	USB_BUS_LOCK(udev->bus);
 
 	for (n = 1; n != XHCI_MAX_ENDPOINTS; n++) {
-		for (p = 0; p != XHCI_MAX_STREAMS; p++) {
+		if (xhci_get_endpoint_state(udev, n) ==
+		    XHCI_EPCTX_0_EPSTATE_DISABLED)
+			continue;
+		nstreams = (hdev->endp[n].trb_ep_mode == USB_EP_MODE_STREAMS) ?
+		    XHCI_MAX_STREAMS : 1;
+		for (p = 0; p != nstreams; p++) {
 			XWRITE4(sc, door, XHCI_DOORBELL(index),
 			    n | XHCI_DB_SID_SET(p));
 		}
@@ -4668,14 +4681,24 @@ xhci_device_suspend(struct usb_device *udev)
 	/* check for root HUB */
 	if (udev->parent_hub == NULL)
 		return;
+	if (!xhci_has_slot(udev))
+		return;
 
 	index = udev->controller_slot_id;
 
 	XHCI_CMD_LOCK(sc);
 
-	/* blindly suspend all endpoints */
+	/*
+	 * Stop all running endpoints.  Stop Endpoint fails with a
+	 * Context State Error in any other state, and some controllers
+	 * misbehave when it is issued anyway (Linux checks this for the
+	 * AMD SNPS 3.1 xHC).
+	 */
 
 	for (n = 1; n != XHCI_MAX_ENDPOINTS; n++) {
+		if (xhci_get_endpoint_state(udev, n) !=
+		    XHCI_EPCTX_0_EPSTATE_RUNNING)
+			continue;
 		err = xhci_cmd_stop_ep(sc, 1, n, index);
 		if (err != 0) {
 			DPRINTF("Failed to suspend endpoint "
