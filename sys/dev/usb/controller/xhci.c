@@ -4161,6 +4161,26 @@ alloc_dma_set:
 }
 
 static uint8_t
+xhci_get_slot_state(struct usb_device *udev)
+{
+	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	struct usb_page_search buf_dev;
+	struct xhci_hw_dev *hdev;
+	struct xhci_slot_ctx *slot;
+	uint32_t temp;
+
+	hdev = sc->sc_hw.devs[udev->controller_slot_id];
+
+	usbd_get_page(&hdev->device_pc, 0, &buf_dev);
+	slot = XHCI_GET_CTX(sc, xhci_dev_ctx, ctx_slot, buf_dev.buffer);
+	usb_pc_cpu_invalidate(&hdev->device_pc);
+
+	temp = le32toh(slot->dwSctx3);
+
+	return (XHCI_SCTX_3_SLOT_STATE_GET(temp));
+}
+
+static uint8_t
 xhci_get_endpoint_state(struct usb_device *udev, uint8_t epno)
 {
 	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
@@ -4739,6 +4759,52 @@ xhci_set_hw_power(struct usb_bus *bus)
 	DPRINTF("\n");
 }
 
+static usb_error_t
+xhci_reset_device(struct usb_device *udev)
+{
+	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	struct xhci_endpoint_ext *pepext;
+	struct xhci_hw_dev *hdev;
+	usb_error_t err;
+	uint16_t i;
+	uint8_t index;
+	uint8_t n;
+
+	XHCI_CMD_ASSERT_LOCKED(sc);
+
+	index = udev->controller_slot_id;
+	hdev = sc->sc_hw.devs[index];
+
+	switch (xhci_get_slot_state(udev)) {
+	case XHCI_SCTX_3_SLOT_STATE_ADDRESSED:
+	case XHCI_SCTX_3_SLOT_STATE_CONFIGURED:
+		err = xhci_cmd_reset_dev(sc, index);
+		if (err != 0)
+			return (err);
+		break;
+	default:
+		break;
+	}
+
+	/* halt all running endpoints so controller never reads it */
+	USB_BUS_LOCK(&sc->sc_bus);
+	/* skip the slot context and the default control endpoint */
+	for (n = 2; n != XHCI_MAX_ENDPOINTS; n++) {
+		pepext = &hdev->endp[n];
+		pepext->trb_halted = 1;
+		pepext->trb_running = 0;
+
+		for (i = 0; i != XHCI_MAX_TRANSFERS * XHCI_MAX_STREAMS; i++) {
+			if (pepext->xfer[i] != NULL)
+				xhci_device_done(pepext->xfer[i],
+				    USB_ERR_CANCELLED);
+		}
+	}
+	USB_BUS_UNLOCK(&sc->sc_bus);
+
+	return (0);
+}
+
 static void
 xhci_device_state_change(struct usb_device *udev)
 {
@@ -4776,7 +4842,7 @@ xhci_device_state_change(struct usb_device *udev)
 		/* reset number of contexts */
 		sc->sc_hw.devs[index]->context_num = 0;
 
-		err = xhci_cmd_reset_dev(sc, index);
+		err = xhci_reset_device(udev);
 
 		if (err != 0) {
 			DPRINTF("Device reset failed "
