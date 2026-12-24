@@ -2241,6 +2241,8 @@ apic_setup_io(void *dummy __unused)
 #ifdef XENHVM
 	xen_intr_alloc_irqs();
 #endif
+
+	gpio_intr_init();
 }
 SYSINIT(apic_setup_io, SI_SUB_INTR, SI_ORDER_THIRD, apic_setup_io, NULL);
 

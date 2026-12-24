@@ -51,7 +51,7 @@
  * MSI interrupts allocate a block of interrupts starting at the end
  * of the I/O APIC range.  When running under the Xen Hypervisor, an
  * additional range of IRQ values are available for binding to event
- * channel events.
+ * channel events. Next block serves for the pins of GPIO controllers.
  */
 extern u_int first_msi_irq;
 extern u_int num_io_irqs;
@@ -133,6 +133,7 @@ int	elcr_probe(void);
 enum intr_trigger elcr_read_trigger(u_int irq);
 void	elcr_resume(void);
 void	elcr_write_trigger(u_int irq, enum intr_trigger trigger);
+void	gpio_intr_init(void);
 #ifdef SMP
 void	intr_add_cpu(u_int cpu);
 #endif
