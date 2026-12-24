@@ -82,6 +82,8 @@ struct intr_map_data_gpio {
 };
 #endif
 
+struct gpio_intr_ctlr;
+
 struct gpiobus_softc
 {
 	struct mtx	sc_mtx;		/* bus mutex */
@@ -91,6 +93,9 @@ struct gpiobus_softc
 	device_t	sc_dev;		/* driver device */
 	int		sc_npins;	/* total pins on bus */
 	struct gpiobus_pin_data	*sc_pins; /* pin data */
+#ifdef __amd64__
+	struct gpio_intr_ctlr *sc_intr_ctlr; /* pin IRQs */
+#endif
 };
 
 struct gpiobus_pin
@@ -172,5 +177,8 @@ struct resource *gpio_alloc_intr_resource(device_t consumer_dev, int rid,
 int gpio_check_flags(uint32_t, uint32_t);
 device_t gpiobus_add_bus(device_t);
 int gpiobus_detach_bus(device_t);
+#ifdef __amd64__
+bool gpiobus_intr_dispatch(device_t _bus, uint32_t _pin);
+#endif
 
 #endif	/* __GPIOBUS_H__ */

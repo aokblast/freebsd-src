@@ -34,8 +34,9 @@
 #include <sys/malloc.h>
 #include <sys/module.h>
 
-#if defined(__amd64__)
 #include <sys/gpio.h>
+
+#if defined(__amd64__)
 #include <machine/pci_cfgreg.h>
 #endif
 #include <machine/bus.h>
@@ -190,6 +191,60 @@ acpi_config_intr(device_t dev, ACPI_RESOURCE *res)
 	INTR_POLARITY_HIGH : INTR_POLARITY_LOW);
 }
 
+/*
+ * Convert a GpioInt or GpioIo resource to GPIO_PIN_* and GPIO_INTR_* flags.
+ */
+uint32_t
+acpi_gpio_convflags(ACPI_RESOURCE_GPIO *gpio_res)
+{
+	uint32_t flags = 0;
+
+	/* Figure out pin flags */
+	if (gpio_res->ConnectionType == ACPI_RESOURCE_GPIO_TYPE_INT) {
+		switch (gpio_res->Polarity) {
+		case ACPI_ACTIVE_HIGH:
+			flags = gpio_res->Triggering == ACPI_LEVEL_SENSITIVE ?
+			    GPIO_INTR_LEVEL_HIGH : GPIO_INTR_EDGE_RISING;
+			break;
+		case ACPI_ACTIVE_LOW:
+			flags = gpio_res->Triggering == ACPI_LEVEL_SENSITIVE ?
+			    GPIO_INTR_LEVEL_LOW : GPIO_INTR_EDGE_FALLING;
+			break;
+		case ACPI_ACTIVE_BOTH:
+			flags = GPIO_INTR_EDGE_BOTH;
+			break;
+		}
+
+		flags |= GPIO_PIN_INPUT;
+#ifdef NOT_YET
+		/* This is not currently implemented. */
+		if (gpio_res->Shareable == ACPI_SHARED)
+			flags |= GPIO_INTR_SHAREABLE;
+#endif
+	}
+	if (gpio_res->ConnectionType == ACPI_RESOURCE_GPIO_TYPE_IO) {
+		switch (gpio_res->IoRestriction) {
+		case ACPI_IO_RESTRICT_INPUT:
+			flags |= GPIO_PIN_INPUT;
+			break;
+		case ACPI_IO_RESTRICT_OUTPUT:
+			flags |= GPIO_PIN_OUTPUT;
+			break;
+		}
+	}
+
+	switch (gpio_res->PinConfig) {
+	case ACPI_PIN_CONFIG_PULLUP:
+		flags |= GPIO_PIN_PULLUP;
+		break;
+	case ACPI_PIN_CONFIG_PULLDOWN:
+		flags |= GPIO_PIN_PULLDOWN;
+		break;
+	}
+
+	return (flags);
+}
+
 #if defined(__amd64__)
 /*
  * Map the first pin of a GpioInt resource, for a device whose interrupt
@@ -201,7 +256,6 @@ acpi_map_gpioint(ACPI_RESOURCE_GPIO *gpio, u_int *irq)
 {
     ACPI_HANDLE handle;
     device_t ctlr;
-    uint32_t mode;
 
     if (gpio->ConnectionType != ACPI_RESOURCE_GPIO_TYPE_INT ||
 	gpio->PinTableLength == 0 || gpio->ResourceSource.StringPtr == NULL)
@@ -213,15 +267,8 @@ acpi_map_gpioint(ACPI_RESOURCE_GPIO *gpio, u_int *irq)
     if (ctlr == NULL || !device_is_attached(ctlr))
 	return (ENXIO);
 
-    if (gpio->Triggering == ACPI_LEVEL_SENSITIVE)
-	mode = gpio->Polarity == ACPI_ACTIVE_HIGH ? GPIO_INTR_LEVEL_HIGH :
-	    GPIO_INTR_LEVEL_LOW;
-    else if (gpio->Polarity == ACPI_ACTIVE_BOTH)
-	mode = GPIO_INTR_EDGE_BOTH;
-    else
-	mode = gpio->Polarity == ACPI_ACTIVE_HIGH ? GPIO_INTR_EDGE_RISING :
-	    GPIO_INTR_EDGE_FALLING;
-    return (gpio_intr_map(ctlr, gpio->PinTable[0], mode, irq));
+    return (gpio_intr_map(ctlr, gpio->PinTable[0],
+	acpi_gpio_convflags(gpio), irq));
 }
 #endif
 
