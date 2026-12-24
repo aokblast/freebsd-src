@@ -51,7 +51,8 @@
  * MSI interrupts allocate a block of interrupts starting at the end
  * of the I/O APIC range.  When running under the Xen Hypervisor, an
  * additional range of IRQ values are available for binding to event
- * channel events.
+ * channel events.  The pins of GPIO controllers get a block after all
+ * of these, or after the ISA IRQs on systems without I/O APICs.
  */
 extern u_int first_msi_irq;
 extern u_int num_io_irqs;
