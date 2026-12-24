@@ -211,3 +211,48 @@ METHOD int get_pin_list {
 	device_t dev;
 	uint32_t *pin_list;
 } DEFAULT gpio_default_get_pin_list;
+
+#
+# Interrupts on pins, for platforms without INTRNG (amd64).
+#
+METHOD int pin_intr_config {
+	device_t dev;
+	uint32_t pin_num;
+	uint32_t mode;
+} DEFAULT gpio_default_nosupport;
+
+#
+# Enable or disable interrupt generation on the pin.  Enabling also clears
+# any interrupt left pending from before.
+#
+METHOD int pin_intr_enable {
+	device_t dev;
+	uint32_t pin_num;
+} DEFAULT gpio_default_nosupport;
+
+METHOD int pin_intr_disable {
+	device_t dev;
+	uint32_t pin_num;
+} DEFAULT gpio_default_nosupport;
+
+#
+# Mask or unmask delivery of the pin's interrupt.  A masked pin keeps its
+# pending interrupt.
+#
+METHOD int pin_intr_mask {
+	device_t dev;
+	uint32_t pin_num;
+} DEFAULT gpio_default_nosupport;
+
+METHOD int pin_intr_unmask {
+	device_t dev;
+	uint32_t pin_num;
+} DEFAULT gpio_default_nosupport;
+
+#
+# Clear the pin's pending interrupt.
+#
+METHOD int pin_intr_eoi {
+	device_t dev;
+	uint32_t pin_num;
+} DEFAULT gpio_default_nosupport;
