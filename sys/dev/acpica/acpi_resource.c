@@ -35,6 +35,7 @@
 #include <sys/module.h>
 
 #if defined(__amd64__)
+#include <sys/gpio.h>
 #include <machine/pci_cfgreg.h>
 #endif
 #include <machine/bus.h>
@@ -42,6 +43,9 @@
 #include <sys/rman.h>
 
 #include <dev/acpica/acpivar.h>
+#if defined(__amd64__)
+#include <x86/gpio_intr.h>
+#endif
 
 #ifdef INTRNG
 #include "acpi_bus_if.h"
@@ -185,6 +189,41 @@ acpi_config_intr(device_t dev, ACPI_RESOURCE *res)
 	INTR_TRIGGER_EDGE : INTR_TRIGGER_LEVEL, (pol == ACPI_ACTIVE_HIGH) ?
 	INTR_POLARITY_HIGH : INTR_POLARITY_LOW);
 }
+
+#if defined(__amd64__)
+/*
+ * Map the first pin of a GpioInt resource, for a device whose interrupt
+ * line is wired to a GPIO pin, to an IRQ.  The pin's trigger mode is set
+ * from the resource.  The GPIO controller must be attached.
+ */
+int
+acpi_map_gpioint(ACPI_RESOURCE_GPIO *gpio, u_int *irq)
+{
+    ACPI_HANDLE handle;
+    device_t ctlr;
+    uint32_t mode;
+
+    if (gpio->ConnectionType != ACPI_RESOURCE_GPIO_TYPE_INT ||
+	gpio->PinTableLength == 0 || gpio->ResourceSource.StringPtr == NULL)
+	return (EINVAL);
+    if (ACPI_FAILURE(AcpiGetHandle(ACPI_ROOT_OBJECT,
+	gpio->ResourceSource.StringPtr, &handle)))
+	return (ENOENT);
+    ctlr = acpi_get_device(handle);
+    if (ctlr == NULL || !device_is_attached(ctlr))
+	return (ENXIO);
+
+    if (gpio->Triggering == ACPI_LEVEL_SENSITIVE)
+	mode = gpio->Polarity == ACPI_ACTIVE_HIGH ? GPIO_INTR_LEVEL_HIGH :
+	    GPIO_INTR_LEVEL_LOW;
+    else if (gpio->Polarity == ACPI_ACTIVE_BOTH)
+	mode = GPIO_INTR_EDGE_BOTH;
+    else
+	mode = gpio->Polarity == ACPI_ACTIVE_HIGH ? GPIO_INTR_EDGE_RISING :
+	    GPIO_INTR_EDGE_FALLING;
+    return (gpio_intr_map(ctlr, gpio->PinTable[0], mode, irq));
+}
+#endif
 
 #ifdef INTRNG
 int

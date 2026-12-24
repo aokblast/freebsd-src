@@ -397,6 +397,9 @@ acpi_iicbus_parse_resources_cb(ACPI_RESOURCE *res, void *context)
 	struct iicbus_ivar *super_devi = device_get_ivars(dev);
 	struct resource_list *rl = &super_devi->rl;
 	int irq, gpio_pin;
+#if defined(__amd64__)
+	u_int gpio_irq;
+#endif
 
 	switch(res->Type) {
 	case ACPI_RESOURCE_TYPE_EXTENDED_IRQ:
@@ -411,10 +414,18 @@ acpi_iicbus_parse_resources_cb(ACPI_RESOURCE *res, void *context)
 	case ACPI_RESOURCE_TYPE_GPIO:
 		if (res->Data.Gpio.ConnectionType ==
 		    ACPI_RESOURCE_GPIO_TYPE_INT) {
-			/* Not supported by FreeBSD yet */
 			gpio_pin = res->Data.Gpio.PinTable[0];
 			if (bootverbose)
 				printf("  GPIO IRQ pin:      %d\n", gpio_pin);
+#if defined(__amd64__)
+			if (acpi_map_gpioint(&res->Data.Gpio, &gpio_irq) == 0) {
+				if (bootverbose)
+					printf("  IRQ:               %u\n",
+					    gpio_irq);
+				resource_list_add_next(rl, SYS_RES_IRQ,
+				    gpio_irq, gpio_irq, 1);
+			}
+#endif
 			return (AE_CTRL_TERMINATE);
 		}
 		break;
